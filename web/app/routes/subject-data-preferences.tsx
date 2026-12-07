@@ -6,11 +6,10 @@ import { meta, handle } from './subject-data-preferences-meta';
 
 export { meta, handle };
 
-type FieldState = 'private' | 'stored_no_api' | 'stored_api';
-
 type ApiPreferences = Record<string, boolean>;
 
-type TristatePreferences = Record<string, FieldState>;
+// true = field is kept private
+type PrivacyPreferences = Record<string, boolean>;
 
 const FIELD_IDS = [
   'photo',
@@ -23,38 +22,30 @@ const FIELD_IDS = [
   'title',
 ] as const;
 
-function apiToTristate(apiPrefs: ApiPreferences): TristatePreferences {
-  const result: TristatePreferences = {};
+function apiToPreferences(apiPrefs: ApiPreferences): PrivacyPreferences {
+  const result: PrivacyPreferences = {};
   for (const field of FIELD_IDS) {
-    const disallow = apiPrefs[`disallow_${field}`] ?? false;
-    const apiDisallow = apiPrefs[`api_disallow_${field}`] ?? false;
-    if (disallow) {
-      result[field] = 'private';
-    } else if (apiDisallow) {
-      result[field] = 'stored_no_api';
-    } else {
-      result[field] = 'stored_api';
-    }
+    result[field] = apiPrefs[`disallow_${field}`] ?? false;
   }
   return result;
 }
 
-function tristateToApi(tristatePrefs: TristatePreferences): ApiPreferences {
+function preferencesToApi(prefs: PrivacyPreferences): ApiPreferences {
   const result: ApiPreferences = {};
   for (const field of FIELD_IDS) {
-    const state = tristatePrefs[field] ?? 'stored_api';
-    result[`disallow_${field}`] = state === 'private';
-    // Monotonic semantics: api_disallow means "third-party apps never get
-    // this field", which includes the 'private' state (disallow dominates).
-    result[`api_disallow_${field}`] = state !== 'stored_api';
+    const isPrivate = prefs[field] ?? false;
+    result[`disallow_${field}`] = isPrivate;
+    // A private field must not reach third-party apps either. The backend
+    // defaults omitted api_disallow_* to false, so send it explicitly.
+    result[`api_disallow_${field}`] = isPrivate;
   }
   return result;
 }
 
 export default function PreferencesPage() {
   const { t } = useTranslation();
-  const [preferences, setPreferences] = useState<TristatePreferences>({});
-  const [originalPreferences, setOriginalPreferences] = useState<TristatePreferences>({});
+  const [preferences, setPreferences] = useState<PrivacyPreferences>({});
+  const [originalPreferences, setOriginalPreferences] = useState<PrivacyPreferences>({});
   const [apiSharingEnabled, setApiSharingEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -98,12 +89,6 @@ export default function PreferencesPage() {
     },
   };
 
-  const stateOptions: { value: FieldState; labelKey: string }[] = [
-    { value: 'private', labelKey: 'preferences.states.private' },
-    { value: 'stored_no_api', labelKey: 'preferences.states.storedNoApi' },
-    { value: 'stored_api', labelKey: 'preferences.states.storedApi' },
-  ];
-
   useEffect(() => {
     if (typeof window !== 'undefined' && !isAuthenticated()) {
       window.location.href = '/login';
@@ -116,9 +101,9 @@ export default function PreferencesPage() {
         const response = await authFetch('/api/user/preferences');
         if (response.ok) {
           const data = await response.json();
-          const tristate = apiToTristate(data.preferences);
-          setPreferences(tristate);
-          setOriginalPreferences(tristate);
+          const prefs = apiToPreferences(data.preferences);
+          setPreferences(prefs);
+          setOriginalPreferences(prefs);
           setApiSharingEnabled(data.enableApiSharing === true);
         } else {
           toast.error(t('preferences.loadError'), {
@@ -139,10 +124,10 @@ export default function PreferencesPage() {
     }
   }, []);
 
-  const handlePreferenceChange = (fieldId: string, state: FieldState) => {
+  const handlePreferenceChange = (fieldId: string, isPrivate: boolean) => {
     setPreferences(prev => ({
       ...prev,
-      [fieldId]: state,
+      [fieldId]: isPrivate,
     }));
   };
 
@@ -152,7 +137,7 @@ export default function PreferencesPage() {
     try {
       const response = await authFetch('/api/user/preferences', {
         method: 'PUT',
-        body: JSON.stringify({ preferences: tristateToApi(preferences) }),
+        body: JSON.stringify({ preferences: preferencesToApi(preferences) }),
       });
 
       if (response.ok) {
@@ -248,48 +233,21 @@ export default function PreferencesPage() {
                   {fieldInfo.label}
                 </legend>
                 <p className="text-sm text-gray-600 dark:text-gray-300">{fieldInfo.description}</p>
-                {apiSharingEnabled ? (
-                  <div className="flex flex-wrap gap-4 pt-1">
-                    {stateOptions.map(option => (
-                      <label
-                        key={option.value}
-                        className="inline-flex items-center space-x-2 cursor-pointer"
-                      >
-                        <input
-                          type="radio"
-                          name={`preference-${fieldId}`}
-                          value={option.value}
-                          checked={preferences[fieldId] === option.value}
-                          onChange={() => handlePreferenceChange(fieldId, option.value)}
-                          className="h-4 w-4 border-gray-300 dark:border-[#3a3a3c] text-brand-blue focus:ring-brand-blue disabled:opacity-50"
-                          disabled={saving}
-                        />
-                        <span className="text-gray-900 dark:text-gray-100">{t(option.labelKey)}</span>
-                      </label>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap gap-4 pt-1">
-                    <label className="inline-flex items-center space-x-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        name={`preference-${fieldId}`}
-                        checked={preferences[fieldId] === 'private'}
-                        onChange={() =>
-                          handlePreferenceChange(
-                            fieldId,
-                            preferences[fieldId] === 'private' ? 'stored_api' : 'private'
-                          )
-                        }
-                        className="h-4 w-4 border-gray-300 dark:border-[#3a3a3c] text-brand-blue focus:ring-brand-blue disabled:opacity-50"
-                        disabled={saving}
-                      />
-                      <span className="text-gray-900 dark:text-gray-100">
-                        {t('preferences.states.private')}
-                      </span>
-                    </label>
-                  </div>
-                )}
+                <div className="flex flex-wrap gap-4 pt-1">
+                  <label className="inline-flex items-center space-x-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      name={`preference-${fieldId}`}
+                      checked={preferences[fieldId] ?? false}
+                      onChange={e => handlePreferenceChange(fieldId, e.target.checked)}
+                      className="h-4 w-4 border-gray-300 dark:border-[#3a3a3c] text-brand-blue focus:ring-brand-blue disabled:opacity-50"
+                      disabled={saving}
+                    />
+                    <span className="text-gray-900 dark:text-gray-100">
+                      {t('preferences.states.private')}
+                    </span>
+                  </label>
+                </div>
               </fieldset>
             ))}
           </div>

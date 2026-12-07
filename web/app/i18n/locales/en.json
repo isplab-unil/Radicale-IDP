@@ -20,9 +20,7 @@
     "explanation": "When someone saves you as a contact, the contact owner is the person whose address book contains your information. Third-party apps are services connected through OAuth.",
     "loading": "Loading preferences...",
     "states": {
-      "private": "Keep private",
-      "storedNoApi": "Contact owner only",
-      "storedApi": "Contact owner and third-party apps"
+      "private": "Keep private"
     },
     "fields": {
       "photo": {
